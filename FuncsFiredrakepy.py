@@ -64,10 +64,15 @@ def MultiStepNewtonSolver(F, u, bcs, params, nullspace=None, max_iter=25):
             print("Newton solver did not converge for step size = %.3f, tol = %.3e, rtol = %.3e" % (p["step_size"], p["tol"], p["rtol"]))
     return converged
 
-def SolveEikonalEquation(V,bc,dx,c = 0.005):
+def SolveEikonalEquation(V,eikonal_mesh,bc,dx,cVal = 0.005):
     # Define the Eikonal equation
     u = Function(V)
     v = TestFunction(V)
+    
+    c = Function(FunctionSpace(eikonal_mesh, "DG", 0))
+    c.interpolate(Constant(-cVal))
+    c.interpolate(Constant(cVal), subset=eikonal_mesh.cell_subset(3))
+
 
     F = inner(grad(u), grad(u)) * v * dx - c*inner(grad(u), grad(v))* dx - 1 * v * dx
 

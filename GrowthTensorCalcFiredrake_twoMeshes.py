@@ -7,7 +7,9 @@ from FuncsFiredrakepy import *
 body = UnitSquareMesh(100, 100)
 body.coordinates.dat.data[:, 0] += -0.5
 body.coordinates.dat.data[:, 1] += -0.5
-eikonal_mesh = UnitDiskMesh(6)
+geom_dir = './InverseDesignGrowthTensor/Geometries/TargetCircle/'
+results_dir = './InverseDesignGrowthTensor/Results/TargetCircle/'
+eikonal_mesh = Mesh(geom_dir+"concentric_circles.msh")
 
 X = SpatialCoordinate(body)
 d = body.geometric_dimension
@@ -28,7 +30,7 @@ State         = Function(StateSpace, name="state")
 adjoint_state = Function(StateSpace, name="adjoint")
 control       = Function(ControlSpace, name="control")
 
-control.assign(1.5)  # initial guess for the control
+control.assign(2.1)  # initial guess for the control
 deformed_coordinates.assign(project(X,State.function_space()) + State) # repeat this after each state-evaluation to update the deformed mesh
 deformed_mesh = Mesh(deformed_coordinates) # will always (to be confirmed, but documentation says so) be connected to deformed_coordinates
 dx_deformed = dx(domain = deformed_mesh, metadata={"max_quadrature_degree": 4})
@@ -52,14 +54,14 @@ print('lmbda = ', lmbda)
 
 
 Energy = ((mu_s / 2) * (tr(Ce) - d) - mu_s * ln(Je) + (lmbda / 2) * ln(Je) ** 2)*dx_body
-eikonalSol = SolveEikonalEquation(EikonalSolSpace,[DirichletBC(EikonalSolSpace, Constant(0.0), "on_boundary")], dx_target)
+eikonalSol = SolveEikonalEquation(EikonalSolSpace,eikonal_mesh,[DirichletBC(EikonalSolSpace, Constant(0.0), (1))], dx_target)
 
 eikonalProj.interpolate(eikonalSol)
 print("Solved Eikonal equation and wrote solution to EikonalSolution.pvd")
 
-file = VTKFile("EikonalSolution.pvd")
+file = VTKFile(results_dir+"EikonalSolution.pvd")
 file.write(eikonalSol)
-file = VTKFile("EikonalProjection.pvd")
+file = VTKFile(results_dir+"EikonalProjection.pvd")
 file.write(eikonalProj)
 
 
@@ -86,14 +88,15 @@ forwardJacobian = derivative(PDE, State)   # TrialFunction explicit in Firedrake
 
 
 # ---------------- State Solver ----------------
-alphaInit = 1.
+alphaInit = 0.05
 alphaMin = 1e-8
 beta = 0.5
 sigma = 1e-1
+n_iterations = 100
 modes = rigid_body_modes(StateSpace, X, d)
 nullspace = VectorSpaceBasis(modes)
 nullspace.orthonormalize()
-for i in range(10):
+for i in range(n_iterations):
     #print('Solving linear elasticity problem to get initial guess for the state')
     #LETinitialGuess(StateSpace, State, mu_s, lmbda, nullspace, G,d)
     print("Trying Newton's method with different step sizes...")
@@ -143,20 +146,41 @@ for i in range(10):
     normShapeGradient2 = norm(dJgrad)**2
     errorGrad = norm(dJgrad)
     #print('Iteration: ', i, 'Objective: ', errorObj, 'Gradient norm = ', normShapeGradient2)
-    alpha = 0.05
-    control.assign(control - alpha*dJgrad)
+    #alpha = 0.01
+    #control.assign(control - alpha*dJgrad)
+    
+    alpha = alphaInit
+    lineSearchSuccessful = False
+    ObjectiveFunctional = eikonalProj*dx_deformed
+    errorObj = assemble(ObjectiveFunctional)
+    
+    while (lineSearchSuccessful == False) and (alpha > alphaMin):
+
+        control.assign(control - alpha*dJgrad)
+        converged = MultiStepNewtonSolver(PDE, State, [], params, nullspace=nullspace, max_iter=25)
+        errorObjNew = assemble(ObjectiveFunctional)
+        print(errorObjNew)
+        if (errorObj - errorObjNew) >= sigma*alpha*normShapeGradient2 and converged:
+            lineSearchSuccessful = True
+            errorObj = errorObjNew
+        else:
+            if not converged:
+                print("Newton solver did not converge during line search for alpha = %.3e" % alpha + " reducing alpha")
+            alpha *= beta
+    
+    
     print('Iteration: ', i, 'Gradient norm = ', norm(dJgrad))
     i += 1
-
-file = VTKFile("rhs.pvd")
-file.write(rhs)
-file = VTKFile("rhs_body.pvd")
-file.write(rhs_body)
-file = VTKFile("adjoint_state.pvd")
-file.write(adjoint_state)
-file = VTKFile("control.pvd")
+# 
+# file = VTKFile(results_dir+"rhs.pvd")
+# file.write(rhs)
+# file = VTKFile("rhs_body.pvd")
+# file.write(rhs_body)
+# file = VTKFile("adjoint_state.pvd")
+# file.write(adjoint_state)
+file = VTKFile(results_dir+"control.pvd")
 file.write(control)
-file = VTKFile("state.pvd")
+file = VTKFile(results_dir+"state.pvd")
 file.write(State)
 print("done")
 #adjointPDE = replace(derivative(Lagrangian, State, TestFunction(StateSpace)),
