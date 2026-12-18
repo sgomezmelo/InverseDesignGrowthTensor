@@ -1,3 +1,4 @@
+import math
 from firedrake import *
 
 def rigid_body_modes(V, X,d):
@@ -22,6 +23,7 @@ def LETinitialGuess(StateSpace, State, mu_s, lmbda, nullspace, G,d):
                          'pc_type': 'lu'})
 
 def NewtonSolver(F, u, bcs, τ, nullspace=None, tol=1e-10, rtol=1e-8, max_iter=25):
+    # add underlying Energy to function header
 
     V = u.function_space()
 
@@ -39,6 +41,9 @@ def NewtonSolver(F, u, bcs, τ, nullspace=None, tol=1e-10, rtol=1e-8, max_iter=2
     i = 0
     error = norm(assemble(F).riesz_representation(riesz_map="L2"))
     error0 = error
+    if not math.isfinite(error):
+        print("Newton solver failed: initial residual not finite")
+        return False
     rel_error = error / error0
     while i<max_iter and error > tol and rel_error > rtol:
         # Solve J du = -F  (du = 0 on Dirichlet boundaries)
@@ -48,9 +53,30 @@ def NewtonSolver(F, u, bcs, τ, nullspace=None, tol=1e-10, rtol=1e-8, max_iter=2
                                 "pc_factor_mat_solver_type": "mumps"},)
 
         # Update the solution (with optional backtracking line search)
-        u_old.assign(u)
+        #u_old.assign(u)
+        #energy_old = assemble(energy)
+        #alpha = alpha_init
+        #beta = 0.5
+        #sigma = 0.01
+        #Armijo_condition = False
+        #while Armijo_condition_not_satisfied:
+        #    alpha = beta * alpha
+        #    u.assign(u_old + alpha * du)
+        #    evaluate Armijo condition
+
         u.assign(u_old + τ * du)
         error = norm(assemble(F).riesz_representation(riesz_map="L2"))
+        # Backtrack while the residual is not finite (e.g. det(F) <= 0 makes ln(Je) NaN)
+        τ_k = τ
+        while not math.isfinite(error) and τ_k > 1e-4 * τ:
+            τ_k *= 0.5
+            u.assign(u_old + τ_k * du)
+            error = norm(assemble(F).riesz_representation(riesz_map="L2"))
+            print("  residual not finite, reduced Newton step to %.3e" % τ_k)
+        if not math.isfinite(error):
+            u.assign(u_old)  # restore the last admissible state
+            print("Newton solver failed: residual not finite")
+            return False
         rel_error = error / error0
         print("Newton iteration %d: ||F|| = %.3e rel_error = %.3e" % (i, error, rel_error))
         i += 1
